@@ -1,0 +1,942 @@
+'use strict';
+
+// ═══════════════════════ LANGUAGE ═══════════════════════
+const LANG = {
+  bn: {
+    rollBtn: 'ডাইস ফেলুন', yourTurn: 'আপনার চাল!', awaiting: 'অপেক্ষা...',
+    logStart: '🏢 খেলা শুরু!', logDice: '🎲 #N ডাইসে #S পেলেন।',
+    logPass: '🛫 #N শুরু পার +৳২০০', logRent: '💸 #N ৳#R ভাড়া দিলেন #O-কে',
+    logTax: '🧾 #N ট্যাক্স -৳#A', logBuy: '🛍️ #N কিনলেন: #P',
+    logJail: '🚓 #N জেলে!', logBankrupt: '💀 #N দেউলিয়া!',
+    logChance: '🃏 #N: #C', logShieldUsed: '🛡️ #N শিল্ড দিয়ে ভাড়া এড়ালেন!'
+  },
+  en: {
+    rollBtn: 'Roll Dice', yourTurn: 'Your Turn!', awaiting: 'Waiting...',
+    logStart: '🏢 Game started!', logDice: '🎲 #N rolled #S.',
+    logPass: '🛫 #N passed GO +৳200', logRent: '💸 #N paid ৳#R to #O',
+    logTax: '🧾 #N paid tax -৳#A', logBuy: '🛍️ #N bought: #P',
+    logJail: '🚓 #N went to jail!', logBankrupt: '💀 #N bankrupt!',
+    logChance: '🃏 #N: #C', logShieldUsed: '🛡️ #N used shield to avoid rent!'
+  }
+};
+let currentLang = 'bn';
+function t(k) { return (LANG[currentLang] && LANG[currentLang][k]) || LANG.bn[k] || k; }
+function toggleLang() {
+  currentLang = currentLang === 'bn' ? 'en' : 'bn';
+  document.documentElement.setAttribute('data-lang', currentLang);
+  document.getElementById('lang-btn-text').textContent = currentLang === 'bn' ? 'EN' : 'BN';
+  checkMyTurnControls();
+}
+
+// ═══════════════════════ SOUND ═══════════════════════
+let audioCtx;
+function initAudio() { if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)(); if (audioCtx.state === 'suspended') audioCtx.resume(); }
+function playTone(f, d, v = 0.1, t = 'sine') {
+  if (!audioCtx) return;
+  const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+  o.type = t; o.frequency.value = f;
+  g.gain.setValueAtTime(v, audioCtx.currentTime);
+  g.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + d);
+  o.connect(g); g.connect(audioCtx.destination);
+  o.start(); o.stop(audioCtx.currentTime + d);
+}
+const SFX = {
+  roll: () => playTone(600, 0.05),
+  buy: () => { playTone(523, 0.12); setTimeout(() => playTone(659, 0.12), 100); setTimeout(() => playTone(784, 0.15), 200); },
+  pay: () => { playTone(200, 0.15, 0.08, 'sawtooth'); setTimeout(() => playTone(150, 0.2, 0.06, 'sawtooth'), 150); },
+  chance: () => [300,400,500,600].forEach((f,i) => setTimeout(() => playTone(f, 0.2, 0.1), i*100)),
+  rage: () => { playTone(80, 0.3, 0.15, 'sawtooth'); setTimeout(() => playTone(60, 0.4, 0.12, 'square'), 250); },
+  event: () => [440,550,660,880].forEach((f,i) => setTimeout(() => playTone(f, 0.2, 0.1, 'square'), i*80)),
+  jail: () => { playTone(100, 0.4, 0.1, 'square'); setTimeout(() => playTone(80, 0.6, 0.08, 'square'), 300); },
+  win: () => { const m = [523,523,523,659,784,659,784,1047]; m.forEach((f,i) => setTimeout(() => playTone(f, 0.3, 0.15, 'square'), i*150)); },
+  auction: () => { playTone(800, 0.1, 0.1, 'square'); setTimeout(() => playTone(1000, 0.1, 0.1, 'square'), 200); },
+  levelup: () => [523,659,784,1047,1318].forEach((f,i) => setTimeout(() => playTone(f, 0.15, 0.15, 'square'), i*100)),
+  shield: () => { playTone(440, 0.2, 0.12); setTimeout(() => playTone(660, 0.2, 0.12), 150); }
+};
+
+// ═══════════════════════ MUSIC ═══════════════════════
+let bgMusicOn = false, musicInterval;
+function startBgMusic() {
+  if (bgMusicOn) return;
+  bgMusicOn = true;
+  const melody = [
+    {f: 523, d: 300}, // C5
+    {f: 587, d: 300}, // D5
+    {f: 659, d: 300}, // E5
+    {f: 784, d: 300}, // G5
+    {f: 880, d: 300}, // A5
+    {f: 784, d: 300}, // G5
+    {f: 659, d: 300}, // E5
+    {f: 587, d: 600}, // D5
+    {f: 523, d: 300}, // C5
+    {f: 440, d: 300}, // A4
+    {f: 494, d: 300}, // B4
+    {f: 523, d: 900}  // C5
+  ];
+  let i = 0;
+  musicInterval = setInterval(() => {
+    if (!bgMusicOn) return;
+    const note = melody[i % melody.length];
+    playTone(note.f, note.d / 1000, 0.1, 'triangle');
+    i++;
+  }, 400);
+}
+function stopBgMusic() { bgMusicOn = false; clearInterval(musicInterval); }
+function toggleMusic() {
+  if (document.getElementById('toggle-music').checked) { initAudio(); startBgMusic(); }
+  else stopBgMusic();
+}
+
+// ═══════════════════════ LIGHT MODE ═══════════════════════
+function toggleLightMode() { document.body.classList.toggle('light'); }
+
+
+// ═══════════════════════ DATA ═══════════════════════
+const TILES = [
+  { name: "যাত্রা শুরু", type: "corner", icon: "★" }, { name: "ঢাকা", type: "prop", group: 8, price: 600, rent: 120 },
+  { name: "সুযোগ", type: "chance" }, { name: "চট্টগ্রাম", type: "prop", group: 8, price: 580, rent: 110 },
+  { name: "আয়কর", type: "tax", amount: 200 }, { name: "কমলাপুর স্টেশন", type: "station", price: 400, baseRent: 50 },
+  { name: "সিলেট", type: "prop", group: 7, price: 500, rent: 90 }, { name: "রাজশাহী", type: "prop", group: 7, price: 490, rent: 85 },
+  { name: "ডেসকো", type: "utility", price: 300 }, { name: "খুলনা", type: "prop", group: 6, price: 420, rent: 75 },
+  { name: "জেল খানা", type: "corner", icon: "⚑" }, { name: "বরিশাল", type: "prop", group: 6, price: 400, rent: 70 },
+  { name: "রংপুর", type: "prop", group: 6, price: 390, rent: 65 }, { name: "চট্টগ্রাম স্টেশন", type: "station", price: 400, baseRent: 50 },
+  { name: "ময়মনসিংহ", type: "prop", group: 5, price: 350, rent: 60 }, { name: "গাজীপুর", type: "prop", group: 5, price: 340, rent: 55 },
+  { name: "ভাগ্য", type: "chance" }, { name: "নারায়ণগঞ্জ", type: "prop", group: 5, price: 330, rent: 50 },
+  { name: "ওয়াসা", type: "utility", price: 300 }, { name: "কুমিল্লা", type: "prop", group: 4, price: 290, rent: 45 },
+  { name: "ফ্রি পার্কিং", type: "corner", icon: "P" }, { name: "নোয়াখালী", type: "prop", group: 4, price: 280, rent: 40 },
+  { name: "সুযোগ", type: "chance" }, { name: "কক্সবাজার", type: "prop", group: 4, price: 270, rent: 38 },
+  { name: "সিলেট স্টেশন", type: "station", price: 400, baseRent: 50 }, { name: "যশোর", type: "prop", group: 3, price: 240, rent: 32 },
+  { name: "বগুড়া", type: "prop", group: 3, price: 230, rent: 30 }, { name: "জরিমানা", type: "tax", amount: 100 },
+  { name: "চাঁদপুর", type: "prop", group: 3, price: 220, rent: 28 }, { name: "ফেনী", type: "prop", group: 2, price: 200, rent: 25 },
+  { name: "জেলে যান", type: "corner", icon: "⚑" }, { name: "রাঙামাটি", type: "prop", group: 2, price: 190, rent: 22 },
+  { name: "খুলনা স্টেশন", type: "station", price: 400, baseRent: 50 }, { name: "ভাগ্য", type: "chance" },
+  { name: "বান্দরবান", type: "prop", group: 2, price: 180, rent: 20 }, { name: "খাগড়াছড়ি", type: "prop", group: 1, price: 160, rent: 18 },
+  { name: "সুযোগ", type: "chance" }, { name: "ভোলা", type: "prop", group: 1, price: 150, rent: 16 },
+  { name: "লক্ষ্মীপুর", type: "prop", group: 1, price: 140, rent: 15 }, { name: "জয়পুরহাট", type: "prop", group: 1, price: 130, rent: 14 }
+];
+let tiles = TILES.map(t => ({...t}));
+const TC = tiles.length;
+
+const CHANCE_CARDS = [
+  { icon: "💰", title: "পুরস্কার!", msg: "সরকারি ভর্তুকি পেলেন!", eff: p => { gainMoney(p, 1000); return "+৳১০০০"; }, rage: false },
+  { icon: "🎁", title: "উপহার!", msg: "জন্মদিনের উপহার এলো!", eff: p => { gainMoney(p, 500); return "+৳৫০০"; }, rage: false },
+  { icon: "📈", title: "লাভ!", msg: "শেয়ার বাজারে মুনাফা!", eff: p => { gainMoney(p, 800); return "+৳৮০০"; }, rage: false },
+  { icon: "💸", title: "জরিমানা!", msg: "ট্রাফিক জরিমানা!", eff: p => { p.money -= 300; return "-৳৩০০"; }, rage: false },
+  { icon: "🏥", title: "চিকিৎসা!", msg: "হাসপাতালের বিল!", eff: p => { p.money -= 500; return "-৳৫০০"; }, rage: false },
+  { icon: "🚀", title: "এগিয়ে যান!", msg: "শুরুতে ফিরে +৳২০০!", eff: p => { p.pos = 0; gainMoney(p, 200); return "শুরুতে ফিরলেন"; }, rage: false },
+  { icon: "🚓", title: "গ্রেফতার!", msg: "সরাসরি জেলে!", eff: p => { p.pos = 10; return "জেলে গেলেন"; }, rage: false },
+  { icon: "🚜", title: "ফসল বোনাস!", msg: "কৃষি ভর্তুকি পেলেন!", eff: p => { gainMoney(p, 600); return "+৳৬০০"; }, rage: false },
+  { icon: "🏠", title: "মেরামত!", msg: "বাড়ি মেরামতের খরচ!", eff: p => { p.money -= 250; return "-৳২৫০"; }, rage: false },
+  // RAGE CARDS
+  { icon: "🔥", title: "আগুন!", msg: "সর্বোচ্চ সম্পত্তিওয়ালার একটি সম্পত্তি নিয়ে নিন!", eff: (p, _players, _own) => {
+      const rich = _players.filter(q => !q.bankrupt && q.id !== p.id).sort((a,b) => getOwned(b.id).length - getOwned(a.id).length)[0];
+      if (!rich) return "কিছু হলো না";
+      const props = getOwned(rich.id);
+      if (!props.length) return "কিছু হলো না";
+      const stolen = props[Math.floor(Math.random() * props.length)];
+      _own[stolen] = p.id;
+      return `${rich.name}-এর ${tiles[stolen].name} নিলেন!`;
+  }, rage: true },
+  { icon: "🔄", title: "অবস্থান বদল!", msg: "র্যান্ডম দুই খেলোয়াড়ের পজিশন বদলে যাবে!", eff: (p, _players) => {
+      const alive = _players.filter(q => !q.bankrupt && q.id !== p.id);
+      if (!alive.length) return "কিছু হলো না";
+      const t2 = alive[Math.floor(Math.random() * alive.length)];
+      const tp = p.pos; p.pos = t2.pos; t2.pos = tp;
+      return `${p.name} ও ${t2.name}-এর পজিশন বদলালো!`;
+  }, rage: true },
+  { icon: "💳", title: "ব্যাংক ডাকাতি!", msg: "সবচেয়ে ধনী খেলোয়াড় থেকে ৳৫০০ নিন!", eff: (p, _players) => {
+      const rich = _players.filter(q => !q.bankrupt && q.id !== p.id && q.money > 0).sort((a,b) => b.money - a.money)[0];
+      if (!rich) return "কিছু হলো না";
+      const amt = Math.min(500, rich.money); rich.money -= amt; gainMoney(p, amt);
+      return `${rich.name} থেকে ৳${amt} নিলেন!`;
+  }, rage: true },
+  { icon: "💥", title: "ডাবল রেন্ট!", msg: "পরের ২ টার্ন আপনার সম্পত্তিতে ডাবল ভাড়া!", eff: (p) => { p.doubleRentTurns = (p.doubleRentTurns || 0) + 2; return "পরের ২ টার্ন ডাবল ভাড়া!"; }, rage: true }
+];
+
+const EVENTS = [
+  { icon: "🏙️", title: "ঢাকা উন্নয়ন বুম!", desc: "গ্রুপ ৮ সম্পত্তিতে ২x ভাড়া, গ্রুপ ৭-এ ১.৫x", apply: (t,m) => { for(let i=0;i<TC;i++){ if(t[i].group===8) m[i]=2; else if(t[i].group===7) m[i]=1.5; } }, duration: 4 },
+  { icon: "🌊", title: "সিলেটে বন্যা!", desc: "গ্রুপ ৭ ও ৬ সম্পত্তির ভাড়া ০", apply: (t,m) => { for(let i=0;i<TC;i++){ if(t[i].group===7||t[i].group===6) m[i]=0; } }, duration: 3 },
+  { icon: "🏖️", title: "পর্যটন মৌসুম!", desc: "কক্সবাজার ও স্টেশনে ৩x ভাড়া", apply: (t,m) => { for(let i=0;i<TC;i++){ if(t[i].name.includes('কক্সবাজার')) m[i]=3; else if(t[i].type==='station') m[i]=2; } }, duration: 4 },
+  { icon: "📉", title: "অর্থনৈতিক মন্দা!", desc: "সব সম্পত্তিতে ০.৫x ভাড়া", apply: (t,m) => { for(let i=0;i<TC;i++){ if(['prop','station','utility'].includes(t[i].type)) m[i]=0.5; } }, duration: 3 },
+  { icon: "🎉", title: "ট্যাক্স হলিডে!", desc: "পরের ৪ টার্ন কোনো ট্যাক্স নেই!", apply: (t,m,s) => { s.taxHoliday = (s.taxHoliday||0)+4; }, duration: 4 },
+  { icon: "⚡", title: "বিদ্যুৎ সংকট!", desc: "ইউটিলিটি সম্পত্তির ভাড়া ০", apply: (t,m) => { for(let i=0;i<TC;i++){ if(t[i].type==='utility') m[i]=0; } }, duration: 3 },
+  { icon: "💹", title: "শেয়ার বুম!", desc: "সব খেলোয়াড় ৳৩০০ পান!", apply: (t,m,s,pl) => { pl.forEach(p => { if(!p.bankrupt) gainMoney(p,300); }); }, duration: 0 },
+  { icon: "🌪️", title: "রাজনৈতিক অস্থিরতা!", desc: "গ্রুপ ৮ ও ৭ সম্পত্তিতে কোনো ভাড়া নেই", apply: (t,m) => { for(let i=0;i<TC;i++){ if(t[i].group===8||t[i].group===7) m[i]=0; } }, duration: 3 }
+];
+
+const GC = {1:'#8B4513',2:'#87CEEB',3:'#DA70D6',4:'#FFA500',5:'#FF0000',6:'#FFFF00',7:'#00AA00',8:'#0000CD'};
+const PC = ['#e53935','#1565c0','#2e7d32','#f57f17','#8e24aa','#00acc1'];
+const PN = ['খেলোয়াড় ১','খেলোয়াড় ২','খেলোয়াড় ৩','খেলোয়াড় ৪','খেলোয়াড় ৫','খেলোয়াড় ৬'];
+
+// ═══════════════════════ STATE ═══════════════════════
+let players=[], ownership={}, mortgages={}, turn=0, rolling=false, waitingBuy=false, pendingTile=null;
+let chanceCallback=null, rageCallback=null, lastDiceRoll=0, winnerId=null, disconnectedPlayerIds=[];
+let auctionState=null, tradeOffer=null, gameStarted=false;
+let gameMode='classic', gameTotalSecs=0, gameSecsLeft=0, timerInterval=null;
+let turnCount=0, eventTurnsLeft=0, currentEvent=null, rentMultipliers={}, eventState={};
+let xpPoints=0, xpLevel=1;
+let chaosMode=false;
+let boostInventory = { reroll: 1, shield: 1 };
+let shieldActive = false;
+
+// ═══════════════════════ PROFILE ═══════════════════════
+let currentUser = null;
+
+async function login(u, p) {
+  const form = new FormData(); form.append('username', u); form.append('password', p);
+  const res = await fetch('login.php', {method:'POST', body:form});
+  const data = await res.json();
+  if (data.status === 'success') {
+    location.reload(); // পেজ রিলোড হবে, PHP সেশন থেকে দেখাবে
+  } else alert(data.message);
+}
+
+async function register(u, p) {
+  const form = new FormData(); form.append('username', u); form.append('password', p);
+  const res = await fetch('register.php', {method:'POST', body:form});
+  const data = await res.json();
+  if (data.status === 'success') alert('রেজিস্ট্রেশন সফল! এখন লগইন করুন।');
+  else alert(data.message);
+}
+
+function calculateLevelFromXP(xp) {
+  let lvl = 1;
+  while (xp >= lvl * 200) { xp -= lvl * 200; lvl++; }
+  return lvl;
+}
+
+function saveProfileToServer() {
+  if (!currentUser) return;
+  const form = new FormData();
+  form.append('username', currentUser.username);
+  form.append('xp', xpPoints);
+  form.append('rank', getRankedTier(xpLevel).name);
+  form.append('balance', currentUser.balance);
+  form.append('last_match', JSON.stringify({ turnover: turnCount, networth: calcNetWorth(myPlayerId) }));
+  fetch('save_state.php', {method:'POST', body:form});
+}
+
+function openProfileModal() {
+  const overlay = document.getElementById('profile-overlay');
+  const content = document.getElementById('profile-content');
+  if (currentUser) {
+    // আগের মতো
+  } else {
+    // PHP সেশন চেক করতে একটা ছোট ফেচ করতে পারো, অথবা সিম্পল লিঙ্ক দিয়ে দাও
+    content.innerHTML = '<p>আপনি লগইন করেননি। <a href="index.php">হোম পেজে লগইন করুন</a></p><br><a href="profile.php"><button class="btn btn-gold">প্রোফাইল দেখুন</button></a>';
+  }
+  overlay.classList.remove('hidden');
+}
+function closeProfileModal() { document.getElementById('profile-overlay').classList.add('hidden'); }
+function logout() {
+  currentUser = null; xpPoints = 0; xpLevel = 1;
+  updateXPBar(); updateRankedBadge(); updateProfileUI();
+  closeProfileModal();
+}
+function updateProfileUI() {
+  const icon = document.getElementById('profile-btn');
+  if (currentUser) icon.textContent = currentUser.username[0].toUpperCase();
+  else icon.textContent = '👤';
+}
+
+// ═══════════════════════ RANKED ═══════════════════════
+function getRankedTier(level) {
+  if (level >= 20) return { name: 'ডায়মন্ড', cls: 'tier-diamond', emoji: '💎' };
+  if (level >= 12) return { name: 'গোল্ড', cls: 'tier-gold', emoji: '🥇' };
+  if (level >= 6) return { name: 'সিলভার', cls: 'tier-silver', emoji: '🥈' };
+  return { name: 'ব্রোঞ্জ', cls: 'tier-bronze', emoji: '🥉' };
+}
+function updateRankedBadge() {
+  const tier = getRankedTier(xpLevel);
+  const badge = document.getElementById('ranked-tier-badge');
+  if (badge) { badge.textContent = tier.emoji + ' ' + tier.name; badge.className = 'ranked-tier ' + tier.cls; }
+}
+
+// ═══════════════════════ XP ═══════════════════════
+function gainXP(amount) {
+  xpPoints += amount;
+  const needed = xpLevel * 200;
+  if (xpPoints >= needed) {
+    xpPoints -= needed; xpLevel++;
+    SFX.levelup(); showMoneyPopup(`🏅 লেভেল ${xpLevel}!`, null, true);
+    if (xpLevel % 3 === 0) boostInventory.reroll = (boostInventory.reroll || 0) + 1;
+    if (xpLevel % 5 === 0) boostInventory.shield = (boostInventory.shield || 0) + 1;
+  }
+  updateXPBar(); updateRankedBadge(); updateBoostUI();
+}
+
+function updateXPBar() {
+  const needed = xpLevel * 200;
+  document.getElementById('xp-level-text').textContent = 'লেভেল ' + xpLevel;
+  document.getElementById('xp-pts-text').textContent = xpPoints + '/' + needed + ' XP';
+  document.getElementById('xp-fill').style.width = Math.min(100, (xpPoints / needed * 100)) + '%';
+}
+
+function calcNetWorth(pid) {
+  let w = players[pid] ? players[pid].money : 0;
+  getOwned(pid).forEach(i => { if (!mortgages[i]) w += Math.floor(tiles[i].price * (rentMultipliers[i] || 1)); });
+  return w;
+}
+
+// ═══════════════════════ BOOST ═══════════════════════
+function updateBoostUI() {
+  const rerollBtn = document.getElementById('boost-reroll'), shieldBtn = document.getElementById('boost-shield');
+  if (rerollBtn) { rerollBtn.disabled = !boostInventory.reroll || boostInventory.reroll <= 0 || rolling; document.getElementById('boost-reroll-count').textContent = boostInventory.reroll || 0; }
+  if (shieldBtn) { shieldBtn.disabled = !boostInventory.shield || boostInventory.shield <= 0 || shieldActive; document.getElementById('boost-shield-count').textContent = boostInventory.shield || 0; }
+}
+
+function useBoost(type) {
+  if (type === 'reroll' && boostInventory.reroll > 0 && !rolling && turn === myPlayerId) {
+    boostInventory.reroll--; updateBoostUI();
+    addLog(`🔄 ${players[myPlayerId]?.name||'আপনি'} রিরোল বুস্ট ব্যবহার করলেন!`);
+    executeRoll(myPlayerId);
+  } else if (type === 'shield' && boostInventory.shield > 0 && !shieldActive) {
+    boostInventory.shield--; shieldActive = true; updateBoostUI();
+    addLog(`🛡️ ${players[myPlayerId]?.name||'আপনি'} শিল্ড সক্রিয় করলেন!`);
+    SFX.shield();
+  }
+}
+
+// ═══════════════════════ MONEY POPUP ═══════════════════════
+function gainMoney(p, amount) { p.money += amount; showMoneyPopup('+৳' + amount, p.color); }
+function showMoneyPopup(text, color, isXP=false) {
+  const el = document.createElement('div'); el.className = 'money-pop'; el.textContent = text;
+  el.style.cssText = `color:${isXP?'#ce93d8':(color||'#00e676')};left:${30+Math.random()*40}%;top:50%;font-size:${isXP?'16px':'22px'}`;
+  document.body.appendChild(el); setTimeout(() => el.remove(), 1700);
+}
+
+// ═══════════════════════ HIDDEN AI ═══════════════════════
+function getAssistDice(pid) {
+  if (!document.getElementById('toggle-assist').checked) return null;
+  const alive = players.filter(p => !p.bankrupt);
+  if (alive.length < 2) return null;
+  const nw = alive.map(p => ({id:p.id, nw:calcNetWorth(p.id)})).sort((a,b) => a.nw - b.nw);
+  const myRank = nw.findIndex(x => x.id === pid);
+  if (myRank < Math.floor(nw.length / 2)) {
+    const r = Math.random();
+    if (r < 0.35) return Math.floor(Math.random() * 2) + 5;
+    return Math.floor(Math.random() * 6) + 1;
+  }
+  return null;
+}
+
+// ═══════════════════════ TIMER ═══════════════════════
+function startTimer(totalSecs) {
+  gameTotalSecs = totalSecs; gameSecsLeft = totalSecs;
+  document.getElementById('timer-bar').style.display = 'flex';
+  updateTimerUI();
+  if (timerInterval) clearInterval(timerInterval);
+  timerInterval = setInterval(() => {
+    gameSecsLeft--;
+    updateTimerUI();
+    if (gameSecsLeft <= 0) { clearInterval(timerInterval); endGameByTimer(); }
+  }, 1000);
+}
+function updateTimerUI() {
+  const m = Math.floor(gameSecsLeft/60), s = gameSecsLeft%60;
+  document.getElementById('timer-display').textContent = (m<10?'0':'') + m + ':' + (s<10?'0':'') + s;
+  document.getElementById('timer-progress').style.width = (gameSecsLeft/gameTotalSecs*100) + '%';
+  if (gameSecsLeft <= 60) document.getElementById('timer-progress').style.background = 'linear-gradient(90deg,var(--red),#ff9800)';
+}
+function endGameByTimer() {
+  if (winnerId !== null) return;
+  const alive = players.filter(p => !p.bankrupt);
+  const ranked = alive.map(p => ({ p, nw: calcNetWorth(p.id) })).sort((a,b) => b.nw - a.nw);
+  if (ranked.length > 0) showWinner(ranked[0].p, true);
+}
+
+// ═══════════════════════ EVENT SYSTEM ═══════════════════════
+function maybeTriggerEvent() {
+  turnCount++;
+  if (eventTurnsLeft > 0) { eventTurnsLeft--; if (eventTurnsLeft === 0) clearEvent(); return; }
+  const threshold = chaosMode ? 3 : 5;
+  if (turnCount % threshold !== 0) return;
+  const ev = EVENTS[Math.floor(Math.random() * EVENTS.length)];
+  triggerEvent(ev);
+}
+function triggerEvent(ev) {
+  currentEvent = ev; rentMultipliers = {}; eventState = {};
+  ev.apply(tiles, rentMultipliers, eventState, players);
+  eventTurnsLeft = ev.duration; SFX.event();
+  document.getElementById('ev-banner-icon').textContent = ev.icon;
+  document.getElementById('ev-banner-title').textContent = ev.title;
+  document.getElementById('ev-banner-desc').textContent = ev.desc;
+  document.getElementById('event-banner').style.display = 'block';
+  document.getElementById('ev-icon').textContent = ev.icon;
+  document.getElementById('ev-title').textContent = ev.title;
+  document.getElementById('ev-effects').textContent = ev.desc + (ev.duration > 0 ? '\n\n⏱️ ' + ev.duration + ' টার্ন চলবে।' : '');
+  document.getElementById('event-overlay').classList.remove('hidden');
+  addLog(`${ev.icon} ইভেন্ট: ${ev.title} (${ev.duration} টার্ন)`, 'log-event');
+  updateOwnership(); updateCenterEventTag();
+}
+function clearEvent() {
+  currentEvent = null; rentMultipliers = {}; eventState = {};
+  document.getElementById('event-banner').style.display = 'none';
+  updateOwnership(); updateCenterEventTag();
+}
+function closeEventModal() { document.getElementById('event-overlay').classList.add('hidden'); }
+function updateCenterEventTag() {
+  const el = document.getElementById('center-event-tag');
+  if (el) el.textContent = currentEvent ? currentEvent.icon + ' ' + currentEvent.title : '';
+}
+
+// ═══════════════════════ MULTIPLAYER ═══════════════════════
+let isOnline=false, isHost=true, myPlayerId=0, peer=null, connections=[], hostConnection=null;
+const peerConfig = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }] };
+
+function generateCode() { return Math.floor(1000+Math.random()*9000).toString(); }
+function hostGame() {
+  isOnline=true; isHost=true; myPlayerId=0;
+  const code = generateCode(), fullId = 'bnrp-' + code;
+  document.getElementById('online-actions').style.display = 'none';
+  document.getElementById('online-loading').style.display = 'block';
+  if (peer) try { peer.destroy(); } catch(e) {}
+  peer = new Peer(fullId, { config: peerConfig, debug: 0 });
+  peer.on('open', () => {
+    document.getElementById('online-loading').style.display = 'none';
+    document.getElementById('host-waiting').style.display = 'block';
+    document.getElementById('my-room-code').textContent = code;
+  });
+  peer.on('connection', conn => {
+    conn.on('open', () => {
+      if (gameStarted || connections.length >= 5) { conn.send({type:'ERROR',message:'Full'}); setTimeout(() => conn.close(),500); return; }
+      conn.playerId = connections.length + 1; connections.push(conn);
+      conn.send({type:'WELCOME_CLIENT'});
+      conn.on('data', d => handleNetworkData(d, conn));
+      conn.on('close', () => { connections = connections.filter(c => c!==conn); if (gameStarted && conn.playerId) markPlayerDisconnected(conn.playerId); updateLobbyCount(); });
+      updateLobbyCount();
+    });
+  });
+  peer.on('error', e => { console.warn(e); document.getElementById('online-loading').textContent='পুনরায়...'; setTimeout(() => hostGame(),2000); });
+}
+function joinGame() {
+  const code = document.getElementById('join-code').value.trim();
+  if (!code || code.length!==4) return alert('৪ ডিজিটের কোড দিন!');
+  isOnline=true; isHost=false;
+  document.getElementById('online-actions').style.display='none';
+  document.getElementById('online-loading').style.display='block';
+  document.getElementById('online-loading').textContent='সংযুক্ত হচ্ছে...';
+  if (peer) try { peer.destroy(); } catch(e) {}
+  peer = new Peer({ config: peerConfig, debug: 0 });
+  peer.on('open', () => {
+    hostConnection = peer.connect('bnrp-' + code);
+    let connected = false;
+    hostConnection.on('open', () => { connected = true; document.getElementById('online-loading').textContent='সংযুক্ত! অপেক্ষা...'; hostConnection.on('data', handleNetworkData); hostConnection.send({type:'CLIENT_READY'}); setTimeout(() => { if(!gameStarted) hostConnection.send({type:'REQUEST_SYNC'}); },3000); });
+    hostConnection.on('error', () => { if(!connected) { alert('সংযোগ ব্যর্থ!'); location.reload(); } });
+    setTimeout(() => { if(!connected) { alert('টাইমআউট!'); location.reload(); } },15000);
+  });
+  peer.on('error', () => { alert('হোস্ট পাওয়া যায়নি!'); location.reload(); });
+}
+function startOnlineGame() { if (!connections.length) return alert('কমপক্ষে একজন লাগবে!'); startGame('online', connections.length+1); }
+function updateLobbyCount() {
+  const jc = document.getElementById('join-count'), sb = document.getElementById('start-online-btn');
+  jc.innerHTML = connections.length ? `✅ <b>${connections.length} জন যোগ দিয়েছেন</b>` : 'অপেক্ষা...';
+  sb.style.display = connections.length ? 'block' : 'none';
+}
+function handleNetworkData(data, conn) {
+  if (data.type==='WELCOME_CLIENT') { document.getElementById('online-loading').textContent='হোস্টের অপেক্ষা...'; return; }
+  if (data.type==='CLIENT_READY') return;
+  if (data.type==='SYNC_STATE') {
+    players = data.state.players; ownership = data.state.ownership; mortgages = data.state.mortgages||{};
+    turn = data.state.turn; myPlayerId = data.state.yourId; rolling = data.state.rolling||false;
+    waitingBuy = data.state.waitingBuy||false; pendingTile = data.state.pendingTile!=null?data.state.pendingTile:null;
+    lastDiceRoll = data.state.lastDiceRoll||0; winnerId = data.state.winnerId??null;
+    disconnectedPlayerIds = data.state.disconnectedPlayerIds||[]; auctionState = data.state.auctionState||null;
+    tradeOffer = data.state.tradeOffer||null; rentMultipliers = data.state.rentMultipliers||{};
+    currentEvent = data.state.currentEvent||null; eventTurnsLeft = data.state.eventTurnsLeft||0;
+    xpPoints = data.state.xpPoints||0; xpLevel = data.state.xpLevel||1; chaosMode = data.state.chaosMode||false;
+    gameMode = data.state.gameMode||'classic';
+    if (data.state.boostInventory) boostInventory = data.state.boostInventory;
+    if (data.state.shieldActive!==undefined) shieldActive = data.state.shieldActive;
+    gameStarted = true;
+    if (document.getElementById('landing').style.display!=='none') {
+      showGame(); buildBoard();
+      document.getElementById('net-status').style.display='flex';
+      document.getElementById('net-text').textContent='অনলাইন (Client)';
+      if (gameMode==='fast20') startTimer(20*60); else if (gameMode==='fast30') startTimer(30*60);
+      const mb = document.getElementById('mode-badge');
+      if (gameMode!=='classic') { mb.textContent = {fast20:'⚡ FAST 20',fast30:'⚡ FAST 30',chaos:'💥 CHAOS'}[gameMode]||''; mb.style.display='block'; }
+    }
+    renderPlayers(); updateInfo(); updateTurnLabel(); checkMyTurnControls(); syncAuctionUI(); syncTradeOfferUI();
+    updateXPBar(); updateRankedBadge(); updateBoostUI();
+    if (data.state.currentEvent) { document.getElementById('ev-banner-icon').textContent=currentEvent.icon; document.getElementById('ev-banner-title').textContent=currentEvent.title; document.getElementById('ev-banner-desc').textContent=currentEvent.desc; document.getElementById('event-banner').style.display='block'; }
+    else document.getElementById('event-banner').style.display='none';
+    if (!isHost && waitingBuy && turn===myPlayerId && pendingTile!==null) {
+      const tile = tiles[pendingTile];
+      document.getElementById('buy-title').textContent = tile.name + ' কিনবেন?';
+      document.getElementById('buy-text').textContent = 'মূল্য: ৳' + tile.price;
+      document.getElementById('buy-box').style.display = 'block';
+    } else if (!isHost) document.getElementById('buy-box').style.display = 'none';
+    if (winnerId!==null) showWinner(players[winnerId]);
+    return;
+  }
+  if (data.type==='REQUEST_SYNC') { if(isHost) broadcastState(); return; }
+  if (data.type==='ACTION_ROLL' && isHost) { const pid = vr(data,conn); if(pid!==null && turn===pid) executeRoll(pid); return; }
+  if (data.type==='ACTION_BUY' && isHost) { const pid = vr(data,conn); if(pid!==null && turn===pid) buyProperty(); return; }
+  if (data.type==='ACTION_SKIP' && isHost) { const pid = vr(data,conn); if(pid!==null && turn===pid) skipBuy(); return; }
+  if (data.type==='ACTION_AUCTION' && isHost) { const pid = vr(data,conn); if(pid!==null && turn===pid) triggerAuction(); return; }
+  if (data.type==='AUCTION_BID' && isHost && auctionState) { const pid = vr(data,conn); if(pid!==null) processAuctionBid(pid,data.amount); return; }
+  if (data.type==='AUCTION_PASS' && isHost && auctionState) { const pid = vr(data,conn); if(pid!==null) processAuctionPass(pid); return; }
+  if (data.type==='CHANCE_CARD' && !isHost) { showChanceCard(data.card,data.isRage); return; }
+  if (data.type==='CHANCE_DONE' && isHost) { if(chanceCallback) chanceCallback(); if(rageCallback) rageCallback(); return; }
+  if (data.type==='LOG_ENTRY') { addLog(data.msg,data.cls); return; }
+  if (data.type==='CHAT') { addChatMsg(data.from,data.msg); return; }
+  if (data.type==='EMOTE') { showEmote(data.emote,data.playerName); return; }
+  if (data.type==='TRADE_OFFER' && !isHost) { tradeOffer = data.offer; syncTradeOfferUI(); return; }
+  if (data.type==='TRADE_RESPONSE' && isHost) { processTradeResponse(data); return; }
+  if (data.type==='EVENT_SHOW' && !isHost) { currentEvent = data.event; rentMultipliers = data.mults||{}; eventTurnsLeft = data.dur||0; document.getElementById('ev-icon').textContent=currentEvent.icon; document.getElementById('ev-title').textContent=currentEvent.title; document.getElementById('ev-effects').textContent=currentEvent.desc; document.getElementById('event-overlay').classList.remove('hidden'); return; }
+  if (data.type==='BOOST_USED' && isHost) { const pid = vr(data,conn); if(pid!==null) { if(data.boostType==='shield') { shieldActive = true; addLog(`🛡️ ${players[pid]?.name||'??'} শিল্ড সক্রিয়!`); } broadcastState(); } return; }
+  if (data.type==='ERROR') { alert(data.message); location.reload(); }
+}
+function vr(data, conn) { if(!conn||!conn.playerId||data.playerId!==conn.playerId) return null; return conn.playerId; }
+function broadcastState() {
+  if (!isOnline||!isHost) return;
+  const state = { players,ownership,mortgages,turn,waitingBuy,pendingTile,rolling,lastDiceRoll,winnerId,disconnectedPlayerIds,auctionState,tradeOffer,rentMultipliers,currentEvent,eventTurnsLeft,xpPoints,xpLevel,chaosMode,gameMode,boostInventory,shieldActive };
+  connections.forEach(c => { if(!c.open) return; try { c.send({type:'SYNC_STATE',state:{...state,yourId:c.playerId}}); } catch(e) {} });
+}
+function markPlayerDisconnected(id) {
+  if (disconnectedPlayerIds.includes(id)) return;
+  disconnectedPlayerIds.push(id);
+  addLog(`🔌 ${players[id]?.name||'একজন'} সংযোগ হারিয়েছেন।`);
+  if (id===turn && !rolling && !waitingBuy) endTurn(); else broadcastState();
+}
+
+// ═══════════════════════ GAME INIT ═══════════════════════
+function startGame(mode, onlineCount=2) {
+  initAudio();
+  const count = mode==='local' ? parseInt(document.getElementById('setup-players').value) : onlineCount;
+  const money = parseInt(document.getElementById('setup-money').value) || 5000;
+  gameMode = mode==='local' ? document.getElementById('setup-mode').value : 'classic';
+  chaosMode = gameMode === 'chaos';
+  players=[]; ownership={}; mortgages={}; turn=0; rolling=false; waitingBuy=false; pendingTile=null;
+  winnerId=null; disconnectedPlayerIds=[]; auctionState=null; tradeOffer=null; gameStarted=true;
+  turnCount=0; eventTurnsLeft=0; currentEvent=null; rentMultipliers={}; eventState={};
+  if (!currentUser) { xpPoints=0; xpLevel=1; } // guest: start fresh
+  boostInventory = { reroll:1, shield:1 }; shieldActive = false;
+  if (timerInterval) clearInterval(timerInterval);
+  for (let i=0; i<count; i++) players.push({id:i,name:PN[i],color:PC[i],pos:0,money,bankrupt:false,doubleRentTurns:0,xpGained:0});
+  showGame();
+  if (mode==='online') { document.getElementById('net-status').style.display='flex'; document.getElementById('net-text').textContent=isHost?'অনলাইন (Host)':'অনলাইন (Client)'; }
+  if (gameMode==='fast20') startTimer(20*60); else if (gameMode==='fast30') startTimer(30*60);
+  const mb = document.getElementById('mode-badge');
+  if (gameMode!=='classic') { mb.textContent = {fast20:'⚡ FAST 20',fast30:'⚡ FAST 30',chaos:'💥 CHAOS'}[gameMode]||''; mb.style.display='block'; } else mb.style.display='none';
+  buildBoard(); renderPlayers(); updateInfo(); updateTurnLabel(); addLog(t('logStart')); checkMyTurnControls();
+  updateXPBar(); updateRankedBadge(); updateBoostUI();
+  if (isOnline && isHost) broadcastState();
+  if (chaosMode) setTimeout(() => { const ev = EVENTS[Math.floor(Math.random()*EVENTS.length)]; triggerEvent(ev); },1500);
+}
+function showGame() { document.getElementById('landing').style.display = 'none'; document.getElementById('game-wrap').style.display = 'flex'; document.getElementById('game-wrap').style.flexDirection = 'column'; }
+
+// ═══════════════════════ CONTROLS ═══════════════════════
+function checkMyTurnControls() {
+  const btn = document.getElementById('roll-btn');
+  if (disconnectedPlayerIds.includes(turn)) { btn.disabled=true; btn.textContent='অফলাইন'; return; }
+  if (rolling) { btn.disabled=true; btn.textContent='ডাইস চলছে...'; return; }
+  if (waitingBuy) { btn.disabled=true; btn.textContent='সিদ্ধান্ত নিন'; return; }
+  if (!isOnline) { btn.disabled=false; btn.textContent=t('rollBtn'); return; }
+  btn.disabled = turn !== myPlayerId;
+  btn.textContent = turn===myPlayerId ? t('yourTurn') : t('awaiting');
+  updateBoostUI();
+}
+function handleRollClick() { if (rolling||waitingBuy) return; if (isOnline&&!isHost) hostConnection.send({type:'ACTION_ROLL',playerId:myPlayerId}); else rollDice(); }
+function handleBuyClick() { if (isOnline&&!isHost) hostConnection.send({type:'ACTION_BUY',playerId:myPlayerId}); else buyProperty(); }
+function handleSkipClick() { if (isOnline&&!isHost) hostConnection.send({type:'ACTION_SKIP',playerId:myPlayerId}); else skipBuy(); }
+
+// ═══════════════════════ ROLL ═══════════════════════
+function executeRoll(pid) {
+  if (rolling||waitingBuy||pid!==turn) return;
+  rolling=true; document.getElementById('roll-btn').disabled=true; checkMyTurnControls();
+  if (isOnline&&isHost) broadcastState();
+  const diceEl = document.getElementById('dice');
+  const slow = document.getElementById('toggle-slow').checked;
+  const MAX = slow ? 25 : 8, DEL = slow ? 70 : 15;
+  const assistResult = getAssistDice(pid);
+  let count = 0;
+  const iv = setInterval(() => {
+    lastDiceRoll = Math.floor(Math.random()*6)+1;
+    diceEl.textContent = ['⚀','⚁','⚂','⚃','⚄','⚅'][lastDiceRoll-1];
+    diceEl.style.transform = `rotate(${Math.random()*60-30}deg) scale(${0.9+Math.random()*0.2})`;
+    SFX.roll(); count++;
+    if (count >= MAX) {
+      clearInterval(iv); diceEl.style.transform='rotate(0deg) scale(1)';
+      if (assistResult !== null) lastDiceRoll = assistResult;
+      diceEl.textContent = ['⚀','⚁','⚂','⚃','⚄','⚅'][lastDiceRoll-1];
+      document.getElementById('dice-result').textContent = lastDiceRoll + ' ঘর';
+      move(lastDiceRoll);
+    }
+  }, DEL);
+}
+function rollDice() { executeRoll(turn); }
+
+// ═══════════════════════ MOVE ═══════════════════════
+function move(steps) {
+  const p = players[turn], sp = p.pos;
+  p.pos = (p.pos+steps)%TC;
+  addLog(t('logDice').replace('#N',p.name).replace('#S',steps));
+  if (sp+steps >= TC) { gainMoney(p,200); SFX.buy(); addLog(t('logPass').replace('#N',p.name)); }
+  if (p.doubleRentTurns>0) p.doubleRentTurns--;
+  renderPlayers(); updateInfo(); rolling = false;
+  if (isOnline&&isHost) broadcastState();
+  handleCell(p);
+}
+
+// ═══════════════════════ HANDLE CELL ═══════════════════════
+function handleCell(p) {
+  const tile = tiles[p.pos], idx = p.pos;
+  if (['prop','station','utility'].includes(tile.type)) {
+    if (ownership[idx] === undefined) {
+      if (!isOnline || turn===myPlayerId) {
+        pendingTile=idx; waitingBuy=true;
+        document.getElementById('buy-title').textContent = tile.name + ' কিনবেন?';
+        document.getElementById('buy-text').textContent = 'মূল্য: ৳' + tile.price;
+        document.getElementById('buy-box').style.display = 'block';
+        checkMyTurnControls();
+        if (isOnline&&isHost) broadcastState();
+      } else { pendingTile=idx; waitingBuy=true; addLog(`⏳ ${p.name} সিদ্ধান্ত নিচ্ছেন...`); checkMyTurnControls(); if (isOnline&&isHost) broadcastState(); }
+      return;
+    } else if (ownership[idx]!==p.id && !mortgages[idx]) {
+      const owner = players[ownership[idx]];
+      let rent;
+      if (tile.type==='prop') rent = tile.rent;
+      else if (tile.type==='station') rent = tile.baseRent;
+      else rent = lastDiceRoll*40;
+      const mult = rentMultipliers[idx]!==undefined ? rentMultipliers[idx] : 1;
+      rent = Math.floor(rent * mult);
+      if (owner.doubleRentTurns>0) rent *= 2;
+      // shield
+      if (shieldActive && p.id===myPlayerId && rent>0) {
+        shieldActive = false; updateBoostUI(); SFX.shield();
+        addLog(t('logShieldUsed').replace('#N',p.name));
+        if (isOnline&&isHost) broadcastState();
+        endTurn(); return;
+      }
+      if (rent > 0) {
+        p.money -= rent; gainMoney(owner,rent); SFX.pay();
+        showMoneyPopup('-৳'+rent, p.color);
+        addLog(t('logRent').replace('#N',p.name).replace('#R',rent).replace('#O',owner.name));
+      } else addLog(`🚫 ${tile.name}য় ভাড়া নেই (ইভেন্ট)`);
+      gainXP(5); updateInfo(); checkBankruptcy(p,endTurn); return;
+    }
+  }
+  if (tile.type==='tax') {
+    if (eventState.taxHoliday && eventState.taxHoliday>0) { eventState.taxHoliday--; addLog(`🎉 ট্যাক্স হলিডে! ${p.name} ট্যাক্স দিলেন না।`); }
+    else { p.money -= tile.amount; SFX.pay(); addLog(t('logTax').replace('#N',p.name).replace('#A',tile.amount)); }
+    updateInfo(); checkBankruptcy(p,endTurn); return;
+  }
+  if (tile.type==='chance') { drawChance(p); return; }
+  if (tile.type==='corner' && tile.name==='জেলে যান') { p.pos=10; renderPlayers(); SFX.jail(); addLog(t('logJail').replace('#N',p.name)); }
+  endTurn();
+}
+
+function buyProperty() {
+  if (!waitingBuy||pendingTile===null) return;
+  const p = players[turn], tile = tiles[pendingTile];
+  if (p.money < tile.price) { addLog(`⚠️ ${p.name}-এর টাকা নেই!`); closeBuyBox(); endTurn(); return; }
+  p.money -= tile.price; ownership[pendingTile] = p.id; SFX.buy();
+  addLog(t('logBuy').replace('#N',p.name).replace('#P',tile.name));
+  gainXP(15); updateInfo(); updateOwnership(); closeBuyBox(); endTurn();
+}
+function skipBuy() { closeBuyBox(); endTurn(); }
+function closeBuyBox() { waitingBuy=false; pendingTile=null; document.getElementById('buy-box').style.display='none'; }
+
+// ═══════════════════════ CHANCE / RAGE ═══════════════════════
+function drawChance(p) {
+  const rageProb = chaosMode ? 0.5 : 0.25;
+  const pool = (Math.random() < rageProb && CHANCE_CARDS.filter(c=>c.rage).length) ? CHANCE_CARDS.filter(c=>c.rage) : CHANCE_CARDS.filter(c=>!c.rage);
+  const card = pool[Math.floor(Math.random()*pool.length)];
+  SFX[card.rage?'rage':'chance']();
+  if (!isOnline||turn===myPlayerId) showChanceCard(card,card.rage);
+  else { const conn = connections.find(c=>c.playerId===turn); if (conn) conn.send({type:'CHANCE_CARD',card:{icon:card.icon,title:card.title,msg:card.msg},isRage:card.rage}); }
+  const cb = () => {
+    const res = card.eff(p,players,ownership);
+    addLog(t('logChance').replace('#N',p.name).replace('#C',card.title+'('+res+')'), card.rage?'log-rage':'');
+    updateOwnership(); renderPlayers(); checkBankruptcy(p,endTurn);
+    chanceCallback = null; rageCallback = null;
+  };
+  if (card.rage) rageCallback = cb; else chanceCallback = cb;
+}
+function showChanceCard(card, isRage=false) {
+  if (isRage) { document.getElementById('rage-icon').textContent=card.icon; document.getElementById('rage-title').textContent=card.title; document.getElementById('rage-msg').textContent=card.msg; document.getElementById('rage-overlay').classList.remove('hidden'); }
+  else { document.getElementById('chance-icon').textContent=card.icon; document.getElementById('chance-title').textContent=card.title; document.getElementById('chance-msg').textContent=card.msg; document.getElementById('chance-overlay').classList.remove('hidden'); }
+}
+function closeChance() { document.getElementById('chance-overlay').classList.add('hidden'); if (chanceCallback) { const cb=chanceCallback; chanceCallback=null; cb(); } else if (!isHost&&hostConnection) hostConnection.send({type:'CHANCE_DONE'}); }
+function closeRage() { document.getElementById('rage-overlay').classList.add('hidden'); if (rageCallback) { const cb=rageCallback; rageCallback=null; cb(); } else if (!isHost&&hostConnection) hostConnection.send({type:'CHANCE_DONE'}); }
+
+// ═══════════════════════ TURN + BANKRUPTCY ═══════════════════════
+function checkBankruptcy(p, next) {
+  if (p.money < 0) {
+    p.bankrupt = true; p.money = 0; SFX.pay(); addLog(t('logBankrupt').replace('#N',p.name));
+    for (let i in ownership) if (ownership[i]===p.id) delete ownership[i];
+    updateOwnership(); renderPlayers(); updateInfo();
+    const alive = players.filter(q => !q.bankrupt);
+    if (alive.length===1) { showWinner(alive[0]); return; }
+    endTurn(); return;
+  }
+  next();
+}
+function endTurn() {
+  const alive = players.filter(q => !q.bankrupt && !disconnectedPlayerIds.includes(q.id));
+  if (alive.length <= 1) { if (alive.length===1) showWinner(alive[0]); return; }
+  maybeTriggerEvent();
+  advanceTurn(); updateTurnLabel(); checkMyTurnControls();
+  if (isOnline&&isHost) broadcastState();
+}
+function advanceTurn() { let a=0; do { turn = (turn+1)%players.length; a++; } while ((players[turn].bankrupt||disconnectedPlayerIds.includes(turn)) && a<players.length); }
+
+// ═══════════════════════ UPDATE UI ═══════════════════════
+function updateTurnLabel() {
+  const p = players[turn];
+  document.getElementById('turn-dot-topbar').style.background = p.color;
+  const txt = document.getElementById('now-playing-text');
+  if (turn === myPlayerId) txt.textContent = 'আপনার চাল';
+  else txt.textContent = p.name + '-এর চাল';
+}
+
+function updateInfo() {
+  document.getElementById('players-list').innerHTML = players.map(p => {
+    const dc = disconnectedPlayerIds.includes(p.id), oc = getOwned(p.id).length;
+    const nw = calcNetWorth(p.id);
+    const status = p.bankrupt?'দেউলিয়া':(dc?'অফলাইন':'৳'+p.money.toLocaleString());
+    return `<div class="player-row ${p.id===turn?'active':''} ${p.bankrupt?'bankrupt':''}" onclick="openPortfolio(${p.id})">${p.id===turn?'<span class="active-badge">NOW</span>':''}<span class="player-color" style="background:${p.color}"></span><span class="player-name">${p.name}</span><span class="card-count">${oc}</span><div style="display:flex;flex-direction:column;align-items:flex-end"><span class="player-money">${status}</span><span class="net-worth">NW ৳${nw.toLocaleString()}</span></div></div>`;
+  }).join('');
+}
+
+function addLog(msg, cls='') {
+  const box = document.getElementById('log-box'), el = document.createElement('div');
+  el.className = 'log-item'+(cls?' '+cls:''); el.textContent = msg;
+  box.insertBefore(el, box.firstChild);
+  while (box.children.length > 70) box.removeChild(box.lastChild);
+  if (isOnline&&isHost) connections.forEach(c => { try { c.send({type:'LOG_ENTRY',msg,cls}); } catch(e) {} });
+}
+
+function showWinner(p, timerEnd=false) {
+  if (!p) return; if (winnerId!==null && winnerId===p.id) return;
+  if (winnerId!==p.id) SFX.win(); winnerId = p.id;
+  if (timerInterval) clearInterval(timerInterval);
+  const xpWin = 100 + turnCount*2; gainXP(xpWin);
+  p.xpGained = (p.xpGained||0) + xpWin;
+  document.getElementById('win-name').textContent = p.name + (timerEnd?' (সময় শেষ 🏆)':' জিতেছেন! 🎉');
+  document.getElementById('win-xp-gain').textContent = '+' + xpWin + ' XP অর্জিত!';
+  document.getElementById('win-stats').innerHTML = `<div class="win-stat"><div class="wv">${getOwned(p.id).length}</div><div class="wl">সম্পত্তি</div></div><div class="win-stat"><div class="wv">৳${calcNetWorth(p.id).toLocaleString()}</div><div class="wl">নেট ওয়ার্থ</div></div><div class="win-stat"><div class="wv">${turnCount}</div><div class="wl">মোট টার্ন</div></div>`;
+  document.getElementById('win-overlay').classList.remove('hidden');
+  if (currentUser) {
+    currentUser.balance = (currentUser.balance||0) + Math.floor(calcNetWorth(p.id)*0.05);
+    saveProfileToServer();
+  }
+  if (isOnline&&isHost) broadcastState();
+}
+
+function openScoreboard() {
+  const ranked = players.map(p => ({p, nw:calcNetWorth(p.id)})).sort((a,b) => b.nw - a.nw);
+  document.getElementById('score-list').innerHTML = ranked.map((x,i) => `<div class="score-row"><span class="score-rank ${i===0?'r1':i===1?'r2':i===2?'r3':''}">${i+1}</span><span class="score-dot" style="background:${x.p.color}"></span><div style="flex:1"><div class="score-name">${x.p.name}${x.p.bankrupt?' 💀':''}</div><div class="score-detail">💰 ৳${x.p.money.toLocaleString()} + 🏠 ${getOwned(x.p.id).length} সম্পত্তি</div></div><span class="score-val">৳${x.nw.toLocaleString()}</span></div>`).join('');
+  document.getElementById('score-overlay').classList.remove('hidden');
+}
+
+// ═══════════════════════ AUCTION ═══════════════════════
+function triggerAuction() {
+  if (!pendingTile && !auctionState) return;
+  const tileIdx = auctionState ? auctionState.tileIdx : pendingTile;
+  const tile = tiles[tileIdx]; if (!tile) return;
+  const startBid = Math.max(1, Math.floor(tile.price*0.5));
+  auctionState = {tileIdx, highestBid:startBid-1, highestBidder:null, bidders:{}, active:true, minBid:startBid};
+  closeBuyBox();
+  addLog(`🔨 ${tile.name} নিলাম! ন্যূনতম: ৳${startBid}`);
+  if (!isOnline||turn===myPlayerId) openAuctionUI();
+  if (isOnline&&isHost) broadcastState();
+  else if (isOnline&&!isHost) hostConnection.send({type:'ACTION_AUCTION',playerId:myPlayerId});
+}
+function processAuctionBid(pid, amount) {
+  if (!auctionState||!auctionState.active) return;
+  const p = players[pid];
+  if (p.bankrupt||p.money<amount||amount<=auctionState.highestBid||amount<auctionState.minBid) return;
+  auctionState.highestBid=amount; auctionState.highestBidder=pid; auctionState.bidders[pid]=true;
+  addLog(`🔨 ${p.name} বিড: ৳${amount}`); SFX.auction();
+  if (isOnline&&isHost) broadcastState(); syncAuctionUI();
+}
+function processAuctionPass(pid) {
+  if (!auctionState||!auctionState.active) return;
+  auctionState.bidders[pid] = true;
+  const left = players.filter(p => !p.bankrupt && !auctionState.bidders[p.id]);
+  if (left.length===0) finalizeAuction(); else if (isOnline&&isHost) broadcastState();
+}
+function finalizeAuction() {
+  if (!auctionState) return;
+  if (auctionState.highestBidder!==null) {
+    const p = players[auctionState.highestBidder], tile = tiles[auctionState.tileIdx];
+    p.money -= auctionState.highestBid; ownership[auctionState.tileIdx] = p.id; SFX.buy();
+    gainXP(10); addLog(`🏆 ${p.name} নিলামে ${tile.name} কিনলেন ৳${auctionState.highestBid}-এ`);
+  } else addLog(`🔨 ${tiles[auctionState.tileIdx].name} - বিডার নেই`);
+  updateInfo(); updateOwnership(); auctionState=null; closeAuctionUI();
+  if (isOnline&&isHost) broadcastState();
+  if (!waitingBuy) endTurn();
+}
+function openAuctionUI() {
+  if (!auctionState) return;
+  const tile = tiles[auctionState.tileIdx];
+  document.getElementById('auction-property-name').textContent = tile.name + ' (ন্যূনতম: ৳' + auctionState.minBid + ')';
+  document.getElementById('auction-current-bid').textContent = '৳' + Math.max(auctionState.highestBid, 0);
+  document.getElementById('auction-status').textContent = auctionState.highestBidder!==null ? `সর্বোচ্চ: ${players[auctionState.highestBidder].name}` : 'কোনো বিড নেই';
+  document.getElementById('auction-bid').min = auctionState.highestBid+1;
+  document.getElementById('auction-bid').value = auctionState.highestBid+1;
+  document.getElementById('auction-overlay').classList.remove('hidden');
+}
+function syncAuctionUI() { if (!auctionState) { document.getElementById('auction-overlay').classList.add('hidden'); return; } openAuctionUI(); }
+function closeAuctionUI() { document.getElementById('auction-overlay').classList.add('hidden'); }
+function placeBid() {
+  if (!auctionState||!auctionState.active) return;
+  const amount = parseInt(document.getElementById('auction-bid').value);
+  if (isNaN(amount)||amount<=auctionState.highestBid||amount<auctionState.minBid) return alert('আরো বেশি বিড করুন!');
+  if (players[turn].money < amount) return alert('পর্যাপ্ত টাকা নেই!');
+  if (isOnline&&!isHost) hostConnection.send({type:'AUCTION_BID',playerId:myPlayerId,amount});
+  else processAuctionBid(turn, amount);
+}
+function passBid() {
+  if (!auctionState||!auctionState.active) return; closeAuctionUI();
+  if (isOnline&&!isHost) hostConnection.send({type:'AUCTION_PASS',playerId:myPlayerId});
+  else processAuctionPass(turn);
+}
+
+// ═══════════════════════ TRADE ═══════════════════════
+function openTrade() {
+  document.getElementById('trade-select').innerHTML = '<option value="">খেলোয়াড় বাছুন</option>' + players.filter(p => !p.bankrupt && p.id!==myPlayerId).map(p => `<option value="${p.id}">${p.name}</option>`).join('');
+  document.getElementById('trade-overlay').classList.remove('hidden'); updateTradeView();
+}
+function closeTrade() { document.getElementById('trade-overlay').classList.add('hidden'); tradeOffer=null; }
+function updateTradeView() {
+  const tid = parseInt(document.getElementById('trade-select').value);
+  if (isNaN(tid)) { document.getElementById('trade-offer').innerHTML=''; return; }
+  const my = getOwned(myPlayerId), their = getOwned(tid);
+  document.getElementById('trade-offer').innerHTML = `<div class="trade-col"><h4>আমার সম্পত্তি</h4>${my.map(i => `<div class="trade-item" data-my="${i}" onclick="this.classList.toggle('selected')">${tiles[i].name} (৳${tiles[i].price})</div>`).join('')||'<small style="color:var(--text3)">কোনো সম্পত্তি নেই</small>'}</div><div class="trade-col"><h4>${players[tid]?.name||'তার'} সম্পত্তি</h4>${their.map(i => `<div class="trade-item" data-their="${i}" onclick="this.classList.toggle('selected')">${tiles[i].name} (৳${tiles[i].price})</div>`).join('')||'<small style="color:var(--text3)">কোনো সম্পত্তি নেই</small>'}</div>`;
+}
+function sendTradeOffer() {
+  const tid = parseInt(document.getElementById('trade-select').value); if (isNaN(tid)) return alert('খেলোয়াড় বাছুন!');
+  const myItems = [...document.querySelectorAll('.trade-item.selected[data-my]')].map(el => parseInt(el.dataset.my));
+  const theirItems = [...document.querySelectorAll('.trade-item.selected[data-their]')].map(el => parseInt(el.dataset.their));
+  const cf = parseInt(document.getElementById('trade-cash-from').value)||0, ct = parseInt(document.getElementById('trade-cash-to').value)||0;
+  if (!myItems.length&&!theirItems.length&&!cf&&!ct) return alert('কিছু নির্বাচন করুন!');
+  tradeOffer = {from:myPlayerId,to:tid,myItems,theirItems,cashFrom:cf,cashTo:ct,status:'pending'};
+  if (isOnline&&!isHost) hostConnection.send({type:'TRADE_OFFER',offer:tradeOffer});
+  else if (isOnline&&isHost) { const tc = connections.find(c => c.playerId===tid); if (tc) tc.send({type:'TRADE_OFFER',offer:tradeOffer}); syncTradeOfferUI(); }
+  closeTrade();
+}
+function syncTradeOfferUI() {
+  if (!tradeOffer||tradeOffer.status!=='pending') { document.getElementById('trade-receive-overlay').classList.add('hidden'); return; }
+  if (tradeOffer.to!==myPlayerId) return;
+  const from = players[tradeOffer.from];
+  document.getElementById('trade-receive-msg').innerHTML = `<b>${from?.name||'কেউ'}</b> ট্রেড করতে চান:<br><br>আপনি দেবেন: ${tradeOffer.theirItems.map(i=>tiles[i]?.name||'?').join(', ')||'কিছু না'}<br>আপনি পাবেন: ${tradeOffer.myItems.map(i=>tiles[i]?.name||'?').join(', ')||'কিছু না'}<br>আপনার কাছ থেকে টাকা: ৳${tradeOffer.cashTo}<br>আপনি পাবেন টাকা: ৳${tradeOffer.cashFrom}`;
+  document.getElementById('trade-receive-overlay').classList.remove('hidden');
+}
+function acceptTrade() { if (!tradeOffer||tradeOffer.to!==myPlayerId) return; executeTrade(tradeOffer); tradeOffer=null; document.getElementById('trade-receive-overlay').classList.add('hidden'); if (isOnline&&!isHost) hostConnection.send({type:'TRADE_RESPONSE',accepted:true}); else if (isOnline&&isHost) broadcastState(); }
+function rejectTrade() { tradeOffer=null; document.getElementById('trade-receive-overlay').classList.add('hidden'); if (isOnline&&!isHost) hostConnection.send({type:'TRADE_RESPONSE',accepted:false}); }
+function processTradeResponse(data) { if (data.accepted&&tradeOffer) executeTrade(tradeOffer); tradeOffer=null; broadcastState(); }
+function executeTrade(offer) { const from=players[offer.from], to=players[offer.to]; offer.myItems.forEach(i => { if(ownership[i]===from.id) ownership[i]=to.id; }); offer.theirItems.forEach(i => { if(ownership[i]===to.id) ownership[i]=from.id; }); from.money = from.money-offer.cashFrom+offer.cashTo; to.money = to.money-offer.cashTo+offer.cashFrom; addLog(`🔄 ${from.name} ও ${to.name} ট্রেড সম্পন্ন!`); updateInfo(); updateOwnership(); broadcastState(); }
+
+// ═══════════════════════ MORTGAGE ═══════════════════════
+function toggleMortgage(idx) {
+  if (ownership[idx]!==myPlayerId) return;
+  if (mortgages[idx]) { const cost = Math.floor(tiles[idx].price*0.55); if (players[myPlayerId].money<cost) return alert('টাকা নেই!'); players[myPlayerId].money-=cost; delete mortgages[idx]; addLog(`🏚️ ${players[myPlayerId].name} ${tiles[idx].name} বন্ধক মুক্ত (-৳${cost})`); }
+  else { players[myPlayerId].money += Math.floor(tiles[idx].price*0.5); mortgages[idx]=true; addLog(`🏚️ ${players[myPlayerId].name} ${tiles[idx].name} বন্ধক (+৳${Math.floor(tiles[idx].price*0.5)})`); }
+  updateInfo(); updateOwnership(); if (isOnline&&isHost) broadcastState(); openPortfolio(myPlayerId);
+}
+
+// ═══════════════════════ PORTFOLIO ═══════════════════════
+function getOwned(pid) { return Object.keys(ownership).map(Number).filter(i => ownership[i]===pid).sort((a,b)=>a-b); }
+function openPortfolio(pid) {
+  const p = players[pid]; if (!p) return;
+  const owned = getOwned(pid);
+  const stats = owned.reduce((s,i) => { const t=tiles[i]; s.val += t.price||0; s.rent += t.type==='prop'?t.rent:(t.type==='station'?t.baseRent:0); return s; }, {val:0,rent:0});
+  document.getElementById('portfolio-title').textContent = p.name+' — সম্পত্তি';
+  document.getElementById('portfolio-summary').innerHTML = `<div class="stat-pill"><div class="sv">${owned.length}</div><div class="sl">কার্ড</div></div><div class="stat-pill"><div class="sv">৳${stats.val.toLocaleString()}</div><div class="sl">মূল্য</div></div><div class="stat-pill"><div class="sv">৳${calcNetWorth(pid).toLocaleString()}</div><div class="sl">নেট ওয়ার্থ</div></div>`;
+  document.getElementById('portfolio-list').innerHTML = owned.length ? owned.map(i => makePropCard(i, pid===myPlayerId)).join('') : '<div style="grid-column:1/-1;text-align:center;padding:28px;color:var(--text3);border:1px dashed var(--border);border-radius:12px">কোনো সম্পত্তি নেই</div>';
+  document.getElementById('portfolio-overlay').classList.remove('hidden');
+}
+function makePropCard(idx, isOwner) {
+  const t = tiles[idx], isMort = mortgages[idx];
+  let color='#607d8b', label='';
+  if (t.type==='prop') { color=GC[t.group]; label='গ্রুপ '+t.group; }
+  else if (t.type==='station') { label='স্টেশন'; color='#455a64'; }
+  else { label='ইউটিলিটি'; color='#00838f'; }
+  const mult = rentMultipliers[idx], multBadge = mult&&mult!==1 ? `<span class="rent-mult">${mult}x</span>` : '';
+  return `<div class="prop-card ${isMort?'mortgaged':''}"><div class="pc-top" style="background:${color}">${label}</div><div class="pc-body"><div class="pc-name">${t.name}</div><div class="pc-row"><span>ক্রয়মূল্য</span><strong>৳${t.price||0}</strong></div><div class="pc-row"><span>ভাড়া</span><strong>৳${t.rent||t.baseRent||'ডাইস×৪০'}${multBadge}</strong></div><div class="pc-note">${t.type==='prop'?'একই গ্রুপ কিনলে বেশি ভাড়া।':t.type==='station'?'একাধিক স্টেশন → বেশি ভাড়া।':'ভাড়া ডাইসের ওপর নির্ভর করে।'}</div>${isOwner?`<div class="pc-actions">${isMort?`<button class="ub" onclick="toggleMortgage(${idx})">মুক্ত (৳${Math.floor(t.price*.55)})</button>`:`<button class="mb" onclick="toggleMortgage(${idx})">বন্ধক (৳${Math.floor(t.price*.5)})</button>`}</div>`:''}</div></div>`;
+}
+function closePortfolio() { document.getElementById('portfolio-overlay').classList.add('hidden'); }
+
+// ═══════════════════════ BOARD ═══════════════════════
+function buildBoard() {
+  const board = document.getElementById('board'); board.innerHTML = '';
+  const center = document.createElement('div'); center.className='center-zone';
+  center.innerHTML = '<div class="center-glow"></div><div class="center-logo">RichUp BD<br><small style="font-size:.5em;letter-spacing:4px">বাংলাদেশ</small></div><div class="center-sub">MONOPOLY</div><div class="center-event-tag" id="center-event-tag"></div>';
+  board.appendChild(center);
+  tiles.forEach((tile,i) => {
+    const cell = document.createElement('div'); cell.className='cell'; cell.dataset.pos=i;
+    if (tile.type==='corner') cell.classList.add('corner');
+    else if (tile.type==='chance'||tile.type==='tax') cell.classList.add('special');
+    else if (tile.type==='station') cell.classList.add('station');
+    else if (tile.type==='utility') cell.classList.add('utility');
+    else if (tile.type==='prop') cell.classList.add('prop-cell');
+    if (i===0) cell.style.gridArea='11/11/12/12';
+    else if (i<10) { cell.style.gridArea=`11/${11-i}/12/${12-i}`; cell.classList.add('bottom-row'); }
+    else if (i===10) cell.style.gridArea='11/1/12/2';
+    else if (i<20) { cell.style.gridArea=`${11-(i-10)}/1/${12-(i-10)}/2`; cell.classList.add('left-row'); }
+    else if (i===20) cell.style.gridArea='1/1/2/2';
+    else if (i<30) { cell.style.gridArea=`1/${i-20+1}/2/${i-20+2}`; cell.classList.add('top-row'); }
+    else if (i===30) cell.style.gridArea='1/11/2/12';
+    else if (i<40) { cell.style.gridArea=`${i-30+1}/11/${i-30+2}/12`; cell.classList.add('right-row'); }
+    let h = '<div class="cell-content">';
+    if (tile.type==='corner') h += `<div class="corner-icon">${tile.icon==='★'?'🏁':tile.icon==='P'?'🅟':'⚑'}</div><div class="corner-name">${tile.name}</div>`;
+    else {
+      if (tile.type==='prop') h += `<div class="color-strip" style="background:${GC[tile.group]}"></div>`;
+      let ic = ''; if (tile.type==='station') ic='🚂'; else if (tile.type==='utility') ic=tile.name.includes('ওয়াসা')?'🚰':'💡'; else if (tile.type==='tax') ic='💸'; else if (tile.type==='chance') ic='❓';
+      if (ic) h += `<div style="font-size:clamp(11px,2.2vw,17px)">${ic}</div>`;
+      h += `<div class="tile-name">${tile.name}</div>`;
+      if (['prop','station','utility'].includes(tile.type)) h += `<div class="tile-price">৳${tile.price}</div>`;
+      else if (tile.type==='tax') h += `<div class="tile-price tax">-৳${tile.amount}</div>`;
+    }
+    h += '</div>'; cell.innerHTML = h; board.appendChild(cell);
+  });
+}
+function renderPlayers() {
+  document.querySelectorAll('.p-token').forEach(e => e.remove());
+  players.forEach(p => {
+    if (p.bankrupt) return;
+    const cell = document.querySelector(`.cell[data-pos="${p.pos}"]`); if (!cell) return;
+    const dot = document.createElement('div'); dot.className='p-token'; dot.style.background=p.color;
+    const active = players.filter(q => !q.bankrupt && q.pos===p.pos), idx = active.indexOf(p);
+    dot.style.transform = `translate(${(idx%2===0?1:-1)*10}px,${(idx<2?1:-1)*10}px)`;
+    cell.appendChild(dot);
+  });
+  updateOwnership();
+}
+function updateOwnership() {
+  tiles.forEach((tile,i) => {
+    if (!['prop','station','utility'].includes(tile.type)) return;
+    const cell = document.querySelector(`.cell[data-pos="${i}"]`); if (!cell) return;
+    const owner = ownership[i], mult = rentMultipliers[i];
+    cell.classList.remove('boosted','damaged');
+    if (owner!==undefined) { cell.style.backgroundColor = players[owner]?.color+'22'; cell.style.border = `2px solid ${players[owner]?.color}`; }
+    else { cell.style.backgroundColor=''; cell.style.border='1px solid #1e3028'; }
+    if (mult!==undefined) { if (mult>1) cell.classList.add('boosted'); else if (mult===0) cell.classList.add('damaged'); }
+  });
+}
+
+// ═══════════════════════ EMOTES ═══════════════════════
+function sendEmote(emote) { const p = players[isOnline?myPlayerId:turn]; showEmote(emote,p?p.name:''); if (isOnline) { if (isHost) connections.forEach(c => { try{c.send({type:'EMOTE',emote,playerName:p?.name||''});} catch(e){} }); else hostConnection.send({type:'EMOTE',emote,playerName:p?.name||''}); } }
+function showEmote(emote, playerName) { const el = document.createElement('div'); el.className='emote-popup'; el.textContent=emote; document.body.appendChild(el); setTimeout(() => el.remove(), 2600); addChatMsg('😊 '+playerName, emote); }
+
+// ═══════════════════════ CHAT ═══════════════════════
+function sendChat() { const input = document.getElementById('chat-input'), msg = input.value.trim(); if (!msg) return; const p = players[isOnline?myPlayerId:turn]; addChatMsg(p?.name||'?', msg); if (isOnline) { if (isHost) connections.forEach(c => { try{c.send({type:'CHAT',from:p?.name||'?',msg});} catch(e){} }); else hostConnection.send({type:'CHAT',from:p?.name||'?',msg}); } input.value=''; }
+function addChatMsg(from, msg) { const el = document.createElement('div'); el.textContent = from+': '+msg; el.style.cssText='padding:3px 0;border-bottom:1px solid rgba(37,45,74,.4);font-size:11px'; const cm = document.getElementById('chat-messages'); cm.appendChild(el); cm.scrollTop = cm.scrollHeight; }
+document.addEventListener('DOMContentLoaded', () => { document.getElementById('chat-input').addEventListener('keypress', e => { if(e.key==='Enter') sendChat(); }); });
+
+// ═══════════════════════ ADMIN ═══════════════════════
+function openAdmin() { const pass = prompt('পাসওয়ার্ড:'); if (pass!=='admin') { if(pass) alert('ভুল!'); return; } document.getElementById('admin-list').innerHTML = tiles.map((t,i) => ['prop','station','utility'].includes(t.type) ? `<div class="admin-item"><span>${i}.</span><input type="text" id="en-${i}" value="${t.name}"><input type="number" id="ep-${i}" value="${t.price}"></div>` : '').join(''); document.getElementById('admin-overlay').classList.remove('hidden'); }
+function closeAdmin() { document.getElementById('admin-overlay').classList.add('hidden'); }
+function saveAdmin() { tiles.forEach((t,i) => { if (['prop','station','utility'].includes(t.type)) { const n = document.getElementById(`en-${i}`), p = document.getElementById(`ep-${i}`); if (n&&p) { tiles[i].name = n.value; tiles[i].price = parseInt(p.value)||0; } } }); closeAdmin(); buildBoard(); renderPlayers(); updateOwnership(); if (isOnline&&isHost) broadcastState(); alert('সেভ হয়েছে!'); }
+
+// ═══════════════════════ INIT ═══════════════════════
+document.addEventListener('DOMContentLoaded', () => {
+  updateXPBar(); updateRankedBadge(); updateBoostUI();
+  document.getElementById('toggle-light').addEventListener('change', toggleLightMode);
+  document.addEventListener('keydown', e => { if (e.key==='Escape') { document.querySelectorAll('.overlay:not(.hidden)').forEach(o => { if (o.id==='win-overlay'||o.id==='chance-overlay'||o.id==='rage-overlay'||o.id==='event-overlay') return; o.classList.add('hidden'); }); } });
+});
+window.addEventListener('beforeunload', e => { if (gameStarted && winnerId===null) { e.preventDefault(); e.returnValue='গেম চলছে!'; return e.returnValue; } });
